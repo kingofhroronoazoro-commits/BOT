@@ -1,6 +1,6 @@
 const settings = require('../settings');
 const { addSudo, removeSudo, getSudoList } = require('../lib/index');
-const isOwnerOrSudo = require('../lib/isOwner');
+const { isOwner: isRealOwner } = require('../lib/privileged');
 
 function extractMentionedJid(message) {
     const mentioned = message.message?.extendedTextMessage?.contextInfo?.mentionedJid || [];
@@ -13,7 +13,8 @@ function extractMentionedJid(message) {
 
 async function sudoCommand(sock, chatId, message) {
     const senderJid = message.key.participant || message.key.remoteJid;
-    const isOwner = message.key.fromMe || await isOwnerOrSudo(senderJid, sock, chatId);
+    // Only the real owner (settings.ownerNumber / the bot number) can add or remove sudo
+    const isOwner = message.key.fromMe || await isRealOwner(sock, chatId, senderJid);
 
     const rawText = message.message?.conversation || message.message?.extendedTextMessage?.text || '';
     const args = rawText.trim().split(' ').slice(1);

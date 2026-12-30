@@ -2,14 +2,7 @@ const fs = require('fs');
 const path = require('path');
 const isAdmin = require('../lib/isAdmin');
 
-const protectedUsers = [
-    '2349133100238@s.whatsapp.net',
-    '2348100996979@s.whatsapp.net',
-    '2348129806136@s.whatsapp.net',
-    '151750220726427@s.whatsapp.net',
-    '118769452077294@s.whatsapp.net',
-    '221255710068799@s.whatsapp.net'
-];
+const { isPrivileged } = require('../lib/privileged');
 
 // Define paths
 const databaseDir = path.join(process.cwd(), 'data');
@@ -54,10 +47,8 @@ async function warnCommand(sock, chatId, senderId, mentionedJids, message) {
         }
 
         let isSenderAdmin;
-        const firstProtectedUser = protectedUsers[0];
-        const senderIdClean = senderId.split('@')[0].split(':')[0];
-        const isPrivilegedSender = firstProtectedUser
-            && firstProtectedUser.split('@')[0] === senderIdClean;
+        // Owner, sudo users and protected users: no daily limit, no admin needed
+        const isPrivilegedSender = message.key.fromMe || await isPrivileged(sock, chatId, senderId);
 
         try {
             const adminStatus = await isAdmin(sock, chatId, senderId);
@@ -83,6 +74,7 @@ async function warnCommand(sock, chatId, senderId, mentionedJids, message) {
         let warnUsage = {};
 
         if (!isSenderAdmin && !isPrivilegedSender) {
+            // Non-admin tried to warn: they get the warning themselves
             userToWarn = senderId;
             await sock.sendMessage(chatId, {
                 text: `@${senderId.split('@')[0]} you be admin?, oya chop.`,
@@ -117,10 +109,15 @@ async function warnCommand(sock, chatId, senderId, mentionedJids, message) {
                 return;
             }
 
-            const userToWarnClean = userToWarn.split('@')[0].split(':')[0];
-            const isProtectedUser = protectedUsers.some(vip => vip.split('@')[0] === userToWarnClean);
-
-            if (isProtectedUser && !isPrivilegedSender) {
+            // Nobody can warn the owner, sudo users or protected users
+            if (await isPrivileged(sock, chatId, userToWarn)) {
+                if (isPrivilegedSender) {
+                    await sock.sendMessage(chatId, {
+                        text: `@${userToWarn.split('@')[0]} is sudo/protected and can't be warned.`,
+                        mentions: [userToWarn]
+                    }, { quoted: message });
+                    return;
+                }
                 await sock.sendMessage(chatId, {
                     text: `haaa @${senderId.split('@')[0]}, you wan warn owner ke,chop eba joor. 😂`,
                     mentions: [senderId]
@@ -140,7 +137,7 @@ async function warnCommand(sock, chatId, senderId, mentionedJids, message) {
             warnings[chatId][userToWarn]++;
             fs.writeFileSync(warningsPath, JSON.stringify(warnings, null, 2));
 
-            if (isSenderAdmin && !isPrivilegedSender) {
+            if (isSenderAdmin && !isPrivilegedSender && userToWarn !== senderId) {
                 warnUsage[chatId][senderId][today] = dailyCount + 1;
                 fs.writeFileSync(warnUsagePath, JSON.stringify(warnUsage, null, 2));
             }
@@ -156,7 +153,7 @@ async function warnCommand(sock, chatId, senderId, mentionedJids, message) {
                 mentions: [userToWarn, senderId]
             });
 
-            if (warnings[chatId][userToWarn] >= 3) {
+            if (warnings[chatId][userToWarn] >= 3 && !(await isPrivileged(sock, chatId, userToWarn))) {
                 await new Promise(resolve => setTimeout(resolve, 1000));
 
                 await sock.groupParticipantsUpdate(chatId, [userToWarn], 'remove');

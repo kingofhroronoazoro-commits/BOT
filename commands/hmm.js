@@ -21,7 +21,14 @@ async function messageToBuffer(message, streamType) {
 
 async function hmmCommand(sock, chatId, message) {
     const requesterJid = message.key.participant || message.key.remoteJid;
-    const quotedMessage = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    let quotedMessage = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
+    // Unwrap view-once / ephemeral wrappers so their media is found
+    for (let i = 0; i < 3 && quotedMessage; i++) {
+        const inner = quotedMessage.viewOnceMessage || quotedMessage.viewOnceMessageV2 ||
+            quotedMessage.viewOnceMessageV2Extension || quotedMessage.ephemeralMessage;
+        if (!inner?.message) break;
+        quotedMessage = inner.message;
+    }
 
     if (!quotedMessage) {
         await sock.sendMessage(requesterJid, { text: '❌ Reply to a media message (image/video/audio/document/sticker).' }, { quoted: message });
@@ -36,7 +43,14 @@ async function hmmCommand(sock, chatId, message) {
     }
 
     const mediaMessage = quotedMessage[selectedType.key];
-    const mediaBuffer = await messageToBuffer(mediaMessage, selectedType.streamType);
+    let mediaBuffer;
+    try {
+        mediaBuffer = await messageToBuffer(mediaMessage, selectedType.streamType);
+    } catch (err) {
+        console.error('hmm download failed:', err?.message || err);
+        await sock.sendMessage(requesterJid, { text: '❌ Could not download that media. It may have expired, or WhatsApp did not send view-once media to this linked device.' }, { quoted: message });
+        return;
+    }
 
     const outgoingMessage = {
         [selectedType.sendKey]: mediaBuffer,

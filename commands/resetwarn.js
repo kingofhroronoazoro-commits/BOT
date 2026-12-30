@@ -1,6 +1,7 @@
 const fs = require('fs');
 const path = require('path');
 const isAdmin = require('../lib/isAdmin');
+const { isPrivileged } = require('../lib/privileged');
 
 const databaseDir = path.join(process.cwd(), 'data');
 const warningsPath = path.join(databaseDir, 'warnings.json');
@@ -44,7 +45,7 @@ async function resetWarnCommand(sock, chatId, senderId, mentionedJids, message) 
             return;
         }
 
-        if (!adminStatus.isSenderAdmin) {
+        if (!adminStatus.isSenderAdmin && !message.key.fromMe && !(await isPrivileged(sock, chatId, senderId))) {
             await sock.sendMessage(chatId, { text: 'who give you power ni?' }, { quoted: message });
             return;
         }

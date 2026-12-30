@@ -1,20 +1,14 @@
 const isAdmin = require('../lib/isAdmin');
 
-const protectedUsers = [
-    '2349133100238@s.whatsapp.net',
-    '2348129806136@s.whatsapp.net',
-    '2348100996979@s.whatsapp.net',
-    '151750220726427@s.whatsapp.net',
-    '118769452077294@s.whatsapp.net',
-    '221255710068799@s.whatsapp.net'
-];
+const { isPrivileged } = require('../lib/privileged');
 
 function normalizeUserId(userId = '') {
     return userId.split('@')[0].split(':')[0];
 }
 
 async function kickCommand(sock, chatId, senderId, mentionedJids, message) {
-    const isOwner = message.key.fromMe;
+    // Owner, sudo and protected users can kick without being group admin
+    const isOwner = message.key.fromMe || await isPrivileged(sock, chatId, senderId);
     let isSenderAdmin = false;
     let isBotAdmin = false;
 
@@ -24,6 +18,12 @@ async function kickCommand(sock, chatId, senderId, mentionedJids, message) {
         isBotAdmin = adminStatus.isBotAdmin;
 
         if (!isBotAdmin) {
+            await sock.sendMessage(chatId, { text: 'Please make the bot an admin first.' }, { quoted: message });
+            return;
+        }
+    } else {
+        const adminStatus = await isAdmin(sock, chatId, senderId);
+        if (!adminStatus.isBotAdmin) {
             await sock.sendMessage(chatId, { text: 'Please make the bot an admin first.' }, { quoted: message });
             return;
         }
@@ -61,10 +61,10 @@ async function kickCommand(sock, chatId, senderId, mentionedJids, message) {
         return;
     }
 
-    const protectedTargets = usersToKick.filter(userId => {
-        const targetClean = normalizeUserId(userId);
-        return protectedUsers.some(vip => normalizeUserId(vip) === targetClean);
-    });
+    const protectedTargets = [];
+    for (const userId of usersToKick) {
+        if (await isPrivileged(sock, chatId, userId)) protectedTargets.push(userId);
+    }
 
     if (protectedTargets.length > 0) {
         const protectedMentions = protectedTargets.map(userId => `@${normalizeUserId(userId)}`);
