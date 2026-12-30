@@ -7,37 +7,37 @@ const MEDIA_TYPES = [
     { key: 'stickerMessage', streamType: 'sticker', sendKey: 'sticker', fallbackName: 'sticker.webp' }
 ];
 
-const VIEW_ONCE_ALLOWED_USERS = new Set([
-    '2349133100238@s.whatsapp.net',
-    '2348100996979@s.whatsapp.net',
-    '151750220726427@s.whatsapp.net',
-    '118769452077294@s.whatsapp.net'
-]);
+const { identitiesOf, num } = require('../lib/privileged');
 
+// Who may use .vv (phone numbers or LIDs, digits only)
+const VIEW_ONCE_ALLOWED_USERS = new Set([
+    '2349133100238',
+    '2348100996979',
+    '151750220726427',
+    '118769452077294'
+]);
 
 function normalizeUserJid(jid) {
     if (!jid) return '';
-
-    if (typeof jidNormalizedUser === 'function') {
-        return jidNormalizedUser(jid);
-    }
-
+    if (typeof jidNormalizedUser === 'function') return jidNormalizedUser(jid);
     return jid.replace(/:\d+@/, '@');
 }
 
-function getSenderCandidates(message) {
-    const key = message?.key || {};
-
-    return [
-        key.participant,
-        key.participantAlt,
-        key.remoteJid,
-        key.remoteJidAlt
-    ]
-        .filter(Boolean)
-        .map(normalizeUserJid);
+// Pull the replied-to message out, unwrapping view-once wrappers
+function getQuotedMedia(message) {
+    const m = message?.message || {};
+    const ctx = m.extendedTextMessage?.contextInfo || m.imageMessage?.contextInfo
+        || m.videoMessage?.contextInfo || m.conversation?.contextInfo || {};
+    let q = ctx.quotedMessage;
+    if (!q) return null;
+    for (let i = 0; i < 3; i++) {
+        const inner = q.viewOnceMessage?.message || q.viewOnceMessageV2?.message
+            || q.viewOnceMessageV2Extension?.message || q.ephemeralMessage?.message;
+        if (!inner) break;
+        q = inner;
+    }
+    return q;
 }
-
 
 async function messageToBuffer(message, streamType) {
     const stream = await downloadContentFromMessage(message, streamType);
@@ -51,17 +51,25 @@ async function messageToBuffer(message, streamType) {
 }
  
 async function viewonceCommand(sock, chatId, message) {
-      const key = message?.key || {};
-    const senderJidRaw = key.participantAlt || key.participant || key.remoteJidAlt || key.remoteJid;
+    const key = message?.key || {};
+    const senderJidRaw = key.fromMe ? sock.user.id : (key.participantAlt || key.participant || key.remoteJidAlt || key.remoteJid);
     const senderJid = normalizeUserJid(senderJidRaw);
-    const senderCandidates = getSenderCandidates(message);
-    const isAllowedUser = senderCandidates.some(jid => VIEW_ONCE_ALLOWED_USERS.has(jid));
+
+    // Match phone number or LID, and the bot's own number
+    const ids = new Set([key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt].map(num).filter(Boolean));
+    for (const x of await identitiesOf(sock, chatId, key.participant || key.remoteJid)) ids.add(x);
+    const isAllowedUser = key.fromMe || [...ids].some(x => VIEW_ONCE_ALLOWED_USERS.has(x));
 
     if (!isAllowedUser) {
         await sock.sendMessage(chatId, { text: '❌ You are not allowed to use this command.' }, { quoted: message });
         return;
     }
 
+    const quotedMessage = getQuotedMedia(message);
+    if (!quotedMessage) {
+        await sock.sendMessage(chatId, { text: '❌ Reply to a view-once photo or video with .vv' }, { quoted: message });
+        return;
+    }
 
     const selectedType = MEDIA_TYPES.find(({ key }) => quotedMessage[key]);
 
@@ -73,7 +81,13 @@ async function viewonceCommand(sock, chatId, message) {
     const mediaMessage = quotedMessage[selectedType.key];
 
 
-    const mediaBuffer = await messageToBuffer(mediaMessage, selectedType.streamType);
+    let mediaBuffer;
+    try {
+        mediaBuffer = await messageToBuffer(mediaMessage, selectedType.streamType);
+    } catch (e) {
+        await sock.sendMessage(chatId, { text: '❌ Could not download it. It may have expired or already been opened.' }, { quoted: message });
+        return;
+    }
     const outgoingMessage = {
         [selectedType.sendKey]: mediaBuffer,
         mimetype: mediaMessage.mimetype,

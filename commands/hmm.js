@@ -1,4 +1,5 @@
 const { downloadContentFromMessage } = require('@whiskeysockets/baileys');
+const { identitiesOf, num, PROTECTED } = require('../lib/privileged');
 
 const MEDIA_TYPES = [
     { key: 'imageMessage', streamType: 'image', sendKey: 'image', fallbackName: 'image.jpg' },
@@ -20,7 +21,15 @@ async function messageToBuffer(message, streamType) {
 }
 
 async function hmmCommand(sock, chatId, message) {
-    const requesterJid = message.key.participant || message.key.remoteJid;
+    const key = message.key || {};
+    const requesterJid = key.fromMe ? sock.user.id.replace(/:\d+@/, '@') : (key.participant || key.remoteJid);
+
+    // Protected users only (phone number or LID). Anyone else is ignored silently.
+    const ids = new Set([key.participant, key.participantAlt, key.remoteJid, key.remoteJidAlt].map(num).filter(Boolean));
+    for (const x of await identitiesOf(sock, chatId, key.participant || key.remoteJid)) ids.add(x);
+    const allowed = key.fromMe || PROTECTED.some(p => ids.has(p));
+    if (!allowed) return;
+
     let quotedMessage = message.message?.extendedTextMessage?.contextInfo?.quotedMessage;
     // Unwrap view-once / ephemeral wrappers so their media is found
     for (let i = 0; i < 3 && quotedMessage; i++) {
