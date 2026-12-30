@@ -297,6 +297,12 @@ async function handleMessages(sock, messageUpdate, printLog) {
             } catch (e) { }
         }
 
+        // Plain "hmm" (no dot) also triggers the hmm command
+        if (userMessage === 'hmm') {
+            await hmmCommand(sock, chatId, message);
+            return;
+        }
+
         // Then check for command prefix
         if (!userMessage.startsWith('.')) {
             // Show typing indicator if autotyping is enabled
@@ -953,7 +959,7 @@ async function handleMessages(sock, messageUpdate, printLog) {
             case userMessage.startsWith('.tiktok') || userMessage.startsWith('.tt'):
                 await tiktokCommand(sock, chatId, message);
                 break;
-            case userMessage.startsWith('.gpt') || userMessage.startsWith('.gemini'):
+            case userMessage === '.ai' || userMessage.startsWith('.ai ') || userMessage.startsWith('.gpt') || userMessage.startsWith('.gemini'):
                 await aiCommand(sock, chatId, message);
                 break;
             case userMessage.startsWith('.translate') || userMessage.startsWith('.trt'):

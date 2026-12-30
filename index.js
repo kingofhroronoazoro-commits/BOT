@@ -291,26 +291,33 @@ async function startXeonBotInc() {
         }
         
         if (connection === 'close') {
-            const shouldReconnect = (lastDisconnect?.error)?.output?.statusCode !== DisconnectReason.loggedOut
             const statusCode = lastDisconnect?.error?.output?.statusCode
-            
-            console.log(chalk.red(`Connection closed due to ${lastDisconnect?.error}, reconnecting ${shouldReconnect}`))
-            
-            if (statusCode === DisconnectReason.loggedOut || statusCode === 401) {
+            const errMsg = String(lastDisconnect?.error?.message || lastDisconnect?.error || '')
+            const isLoggedOut = statusCode === DisconnectReason.loggedOut || statusCode === 401
+            const isConflict = statusCode === DisconnectReason.connectionReplaced || statusCode === 440 || /conflict|replaced/i.test(errMsg)
+
+            console.log(chalk.red(`Connection closed due to ${lastDisconnect?.error}`))
+
+            if (isConflict) {
+                // Another instance (or WhatsApp Web) took this session. Reconnecting just fights it forever.
+                console.log(chalk.yellow('⚠️ Session conflict: another device/instance is using this session. Stop the other one, then restart the bot.'))
+                process.exit(0)
+            }
+
+            if (isLoggedOut) {
                 try {
                     rmSync('./session', { recursive: true, force: true })
                     console.log(chalk.yellow('Session folder deleted. Please re-authenticate.'))
                 } catch (error) {
                     console.error('Error deleting session:', error)
                 }
-                console.log(chalk.red('Session logged out. Please re-authenticate.'))
+                console.log(chalk.red('Session logged out. Restart the bot to pair again.'))
+                process.exit(1)
             }
-            
-            if (shouldReconnect) {
-                console.log(chalk.yellow('Reconnecting...'))
-                await delay(5000)
-                startXeonBotInc()
-            }
+
+            console.log(chalk.yellow('Reconnecting...'))
+            await delay(5000)
+            startXeonBotInc()
         }
     })
 
@@ -355,12 +362,6 @@ async function startXeonBotInc() {
 
     XeonBotInc.ev.on('group-participants.update', async (update) => {
         await handleGroupParticipantUpdate(XeonBotInc, update);
-    });
-
-    XeonBotInc.ev.on('messages.upsert', async (m) => {
-        if (m.messages[0].key && m.messages[0].key.remoteJid === 'status@broadcast') {
-            await handleStatus(XeonBotInc, m);
-        }
     });
 
     XeonBotInc.ev.on('status.update', async (status) => {
